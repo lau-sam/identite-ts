@@ -1,6 +1,6 @@
 # Changelog
 
-## Non publié
+## 0.4.2 — 2026-11-30
 
 ### Corrections
 
@@ -10,7 +10,7 @@
   numéro et son chiffre de contrôle en tête des données optionnelles : `numeroDocument`
   porte désormais le numéro complet, contrôlé sur toute sa longueur (#8).
 
-## 0.4.1 — à paraître
+## 0.4.1 — 2026-08-18
 
 ### Corrections
 
