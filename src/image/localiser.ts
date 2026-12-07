@@ -35,7 +35,7 @@ export function localiserDocument(image: ImageDataLike): Quadrilatere | undefine
   const contours = detecterContours(travail);
   const { largeur, hauteur, facteur } = travail;
 
-  let meilleur: { coins: Quadrilatere; aire: number } | undefined;
+  const retenus: Array<{ travail: Quadrilatere; coins: Quadrilatere; aire: number }> = [];
   for (const composante of composantes(contours, largeur, hauteur)) {
     const coins = quadrilatere(composante, contours, largeur, hauteur);
     if (!coins) continue;
@@ -44,9 +44,15 @@ export function localiserDocument(image: ImageDataLike): Quadrilatere | undefine
     if (soutien(coins, contours, largeur, hauteur) < SOUTIEN_MIN) continue;
     const oriente = orienter(coins, image.width / 2, image.height / 2, facteur);
     if (!oriente) continue;
-    if (!meilleur || aire > meilleur.aire) meilleur = { coins: oriente, aire };
+    retenus.push({ travail: coins, coins: oriente, aire });
   }
-  return meilleur?.coins;
+  // Une carte posée sur une feuille, un écran ou un tirage photo : ce support peut avoir
+  // des proportions voisines (3:2 = 1,5 ; 16:10 = 1,6) et passer tous les filtres. Un
+  // quadrilatère qui en contient un autre retenu est donc écarté, puis le plus grand gagne.
+  const interieurs = retenus.filter(
+    (a) => !retenus.some((b) => b !== a && b.travail.every((p) => contient(a.travail, p))),
+  );
+  return interieurs.sort((a, b) => b.aire - a.aire)[0]?.coins;
 }
 
 interface Travail {
@@ -348,6 +354,20 @@ function estConvexe(q: Quadrilatere): boolean {
     if (z === 0) return false;
     if (signe && Math.sign(z) !== signe) return false;
     signe = Math.sign(z);
+  }
+  return true;
+}
+
+/** Vrai si `p` est dans le quadrilatère convexe `q`, quel que soit son sens de parcours. */
+function contient(q: Quadrilatere, p: Point): boolean {
+  let signe = 0;
+  for (let i = 0; i < 4; i++) {
+    const a = q[i] as Point;
+    const b = q[(i + 1) % 4] as Point;
+    const z = Math.sign((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x));
+    if (z === 0) continue;
+    if (signe && z !== signe) return false;
+    signe = z;
   }
   return true;
 }

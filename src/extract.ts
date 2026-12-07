@@ -219,6 +219,7 @@ async function tenterMrz(
     | undefined;
 
   let valide = false;
+  let origineLue = false;
   for (const { image, redressee } of candidates) {
     for (const { fraction, methode } of redressee ? passeRedressee : passes) {
       const texte = await ocr.reconnaitre(await copieBinarisee(image, fraction, methode), 'mrz');
@@ -232,6 +233,7 @@ async function tenterMrz(
         const controles = Object.values(mrz.checksums);
         const score =
           controles.length === 0 ? 0 : controles.filter(Boolean).length / controles.length;
+        if (!redressee) origineLue = true;
         const departage = score === meilleur?.score && meilleur.redressee && !redressee;
         if (!meilleur || score > meilleur.score || departage) {
           meilleur = {
@@ -257,7 +259,10 @@ async function tenterMrz(
     if (valide) break;
   }
 
-  if (!meilleur) return undefined;
+  // Une lecture redressée non valide ne décide pas seule : sans lecture de l'origine à
+  // battre, on rend la main comme avant la localisation (le NIR d'une carte Vitale, par
+  // exemple, dont la redressée aurait fait sortir une ligne à chevrons de hasard).
+  if (!meilleur || (meilleur.redressee && !valide && !origineLue)) return undefined;
   raw.lignesMrz = meilleur.lignes;
   raw.redressee = meilleur.redressee;
   return meilleur.resultat;

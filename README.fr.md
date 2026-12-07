@@ -223,7 +223,7 @@ Parce que lire un document d'identité est un problème **normalisé**, pas un p
 
 - **L'adresse n'existe dans aucun code optique.** Elle n'est présente que dans la puce NFC (hors périmètre) ou imprimée au dos de l'ancienne CNI (souvent périmée).
 - Le NIR ne donne que l'année et le mois de naissance, jamais le jour ; le siècle est déduit (`anneeProbable`).
-- La qualité de l'OCR dépend de la photo. Le cadrage est libre, mais la carte doit être entière et se détacher de son fond : une carte claire sur une table claire, ou un fond encombré qui touche ses bords, met la localisation en échec, et la photo est alors lue telle quelle. Les passeports ne sont pas localisés : cadrez la page de données.
+- La qualité de l'OCR dépend de la photo. La carte n'a plus besoin de remplir le cadre, mais elle doit être entière et se détacher de son fond : une carte claire sur une table claire, ou un fond encombré qui touche ses bords, met la localisation en échec, et la photo est alors lue telle quelle. Les passeports ne sont pas localisés : cadrez la page de données.
 - La localisation coûte des passes OCR en plus quand elle trouve une carte mais que la lecture y échoue : jusqu'à environ 1,8 fois le temps d'avant sur une carte Vitale, inchangé sur une carte droite et bien lue.
 - Le référentiel INSEE embarqué couvre le millésime courant : une commune fusionnée référencée par un vieux NIR peut ne pas être résolue.
 - Par défaut, tesseract.js et zxing-wasm téléchargent leurs assets (WASM, modèles de langue) depuis un CDN public au premier usage. Les données de l'utilisateur ne quittent jamais le navigateur, mais pour un déploiement air-gapped ou strictement auto-hébergé, servez ces assets vous-même via les options `ocr.langPath`/`ocr.workerPath`/`ocr.corePath` et `datamatrix.wasmBaseUrl`.
@@ -257,7 +257,7 @@ Deux règles fermes :
 
 ## Feuille de route
 
-- [x] **Localisation et rectification du document** (0.5.0) : cartes ID-1. Mesurée sur MIDV-500 avec `playground/evaluation.html` ; sous 90 % de localisations justes, l'étape suivante est OpenCV.js chargé à la demande par l'option `localiser`, jamais embarqué par défaut. Restent les passeports.
+- [x] **Localisation et rectification du document** (0.5.0) : cartes ID-1. À mesurer sur MIDV-500 avec `playground/evaluation.html` ; sous 90 % de localisations justes, l'étape suivante est OpenCV.js chargé à la demande par l'option `localiser`, jamais embarqué par défaut. Restent les passeports.
 - [ ] **Détection de fraude** : repérer un document rejoué (photo d'écran, photocopie, capture), altéré ou incohérent — à commencer par les indices vérifiables sans référentiel (cohérence MRZ ↔ zone visuelle, checksums, dates impossibles).
 - [ ] Vérification cryptographique de la signature 2D-DOC (ECDSA, certificats ANTS — [spécifications officielles](https://ants.gouv.fr/nos-missions/les-solutions-numeriques/2d-doc))
 - [ ] Lecture de la puce NFC (port de [cnie-python-tools](https://github.com/hufon/cnie-python-tools), WebNFC)

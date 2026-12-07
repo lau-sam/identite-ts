@@ -594,6 +594,22 @@ describe('extractDocument avec localisation', () => {
     expect(r.raw.redressee).toBe(true);
   });
 
+  it('une MRZ non valide lue sur la redressée seule ne masque pas le NIR de l’origine', async () => {
+    // Carte Vitale : la redressée fait sortir une ligne à chevrons qui se parse, l'origine
+    // aucune MRZ. Avant la localisation, le NIR était lu : il doit l'être encore.
+    const traces: string[] = [];
+    const r = await extractDocument(
+      origine,
+      options({
+        mrz: { redressee: mrz(TD3_NUMERO_FAUX) },
+        texte: { origine: '2 69 05 75 056 157 12' },
+        traces,
+      }),
+    );
+    expect(r.document).toBe('carte-vitale');
+    expect(r.source).toBe('nir');
+  });
+
   it('NIR à clé fausse sur la redressée : continue jusqu’à une clé juste sur l’origine', async () => {
     const traces: string[] = [];
     const r = await extractDocument(

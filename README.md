@@ -242,7 +242,7 @@ Because reading an identity document is a **standardised** problem, not a compre
 
 - **The address exists in no optical code.** It is only in the NFC chip (out of scope) or printed on the back of the pre-2021 ID card (often expired).
 - The NIR only gives the year and month of birth, never the day; the century is inferred (`anneeProbable`).
-- OCR quality depends on the photo. Framing is free, but the whole card must be visible and stand out from its background: a light card on a light table, or a cluttered background touching its edges, defeats localisation, and the photo is then read as it came. Passports are not localised: frame the data page.
+- OCR quality depends on the photo. The card no longer needs to fill the frame, but it must be entirely visible and stand out from its background: a light card on a light table, or a cluttered background touching its edges, defeats localisation, and the photo is then read as it came. Passports are not localised: frame the data page.
 - Localisation costs extra OCR passes when it finds a card but the reading fails there: up to about 1.8× the previous time on a health card, unchanged on a straight, well-read card.
 - The bundled INSEE registry covers the current edition: a merged municipality referenced by an old NIR may not resolve.
 - By default, tesseract.js and zxing-wasm fetch their assets (WASM, language models) from a public CDN on first use. User data never leaves the browser, but for an air-gapped or strictly self-hosted deployment, serve those assets yourself via the `ocr.langPath`/`ocr.workerPath`/`ocr.corePath` and `datamatrix.wasmBaseUrl` options.
@@ -276,7 +276,7 @@ Two firm rules:
 
 ## Roadmap
 
-- [x] **Document localisation and rectification** (0.5.0): ID-1 cards. Measured on MIDV-500 with `playground/evaluation.html`; below 90 % correct localisation, the next step is OpenCV.js loaded on demand through the `localiser` option, never bundled by default. Passports remain to be covered.
+- [x] **Document localisation and rectification** (0.5.0): ID-1 cards. To be measured on MIDV-500 with `playground/evaluation.html`; below 90 % correct localisation, the next step is OpenCV.js loaded on demand through the `localiser` option, never bundled by default. Passports remain to be covered.
 - [ ] **Fraud detection**: spot a replayed document (screen photo, photocopy, capture), an altered one, or an inconsistent one — starting with clues verifiable without any registry (MRZ ↔ visual zone consistency, checksums, impossible dates).
 - [ ] Cryptographic verification of the 2D-DOC signature (ECDSA, ANTS certificates — [official specifications](https://ants.gouv.fr/nos-missions/les-solutions-numeriques/2d-doc))
 - [ ] NFC chip reading (port of [cnie-python-tools](https://github.com/hufon/cnie-python-tools), WebNFC)

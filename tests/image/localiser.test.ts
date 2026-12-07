@@ -82,6 +82,27 @@ describe('localiserDocument', () => {
     expect(coinsProches(localiserDocument(image), vrai, [0, 2])).toBe(true);
   });
 
+  it('carte posée sur une feuille 3:2 : rend la carte, pas la feuille qui la contient', () => {
+    // La feuille (1,5) tombe dans la plage admise : sans préférence pour l'intérieur, c'est
+    // elle, plus grande, qui sortait. Idem d'un écran 16:10 ou d'un tirage photo.
+    const vrai = projeterCarte({
+      largeurImage: L,
+      hauteurImage: H,
+      cx: 330,
+      cy: 250,
+      largeurCarte: 250,
+      rotation: 10,
+    });
+    const image = carteSynthetique({ largeur: L, hauteur: H, coins: vrai, fond: 'uni' });
+    for (let y = 60; y < 420; y++) {
+      for (let x = 50; x < 590; x++) {
+        const i = (y * L + x) * 4;
+        if (image.data[i] === 80) image.data.set([140, 140, 140], i);
+      }
+    }
+    expect(coinsProches(localiserDocument(image), vrai, [0, 2])).toBe(true);
+  });
+
   it('carte en portrait : coins ordonnés grand côté horizontal', () => {
     const vrai = projeterCarte({
       largeurImage: L,
