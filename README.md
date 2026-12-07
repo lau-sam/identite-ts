@@ -89,6 +89,20 @@ Detection pipeline: **2D-DOC** (the signed Datamatrix on the 2021 French ID card
 
 The 2×36 shape is ambiguous: it is shared by the ICAO TD2 and by the pre-2021 French ID card, whose layouts are incompatible. Both readings are attempted and the one whose checksums pass wins.
 
+### Photos that are not tightly framed
+
+Before reading, `extractDocument` looks for an ID-1 card (ID card, residence permit, health card) in the photo, corrects perspective and rotation, and reads the straightened card first — then its 180° turn, then the photo as it came. The original photo is always the last attempt, so a photo that reads well framed still reads the same way.
+
+```ts
+result.raw.coins;     // the card's four corners in the prepared image, when one was found
+result.raw.redressee; // true when the retained reading comes from the straightened card
+
+await extractDocument(photo, { localiser: false });        // skip localisation
+await extractDocument(photo, { localiser: myDetector });    // bring your own (e.g. OpenCV.js)
+```
+
+`localiserDocument(imageData)` and `redresser(imageData, corners)` are exported on their own. Localisation is pure TypeScript, without dependencies. Passports are not localised: an open booklet has nearly the same proportions as its data page, so frame the data page.
+
 ### Pure parsers (no OCR, a few KB)
 
 Also usable server-side (Node ≥ 20):
@@ -228,7 +242,8 @@ Because reading an identity document is a **standardised** problem, not a compre
 
 - **The address exists in no optical code.** It is only in the NFC chip (out of scope) or printed on the back of the pre-2021 ID card (often expired).
 - The NIR only gives the year and month of birth, never the day; the century is inferred (`anneeProbable`).
-- OCR quality depends on the photo: aim for a sharp, well-framed shot of the MRZ.
+- OCR quality depends on the photo. Framing is free, but the whole card must be visible and stand out from its background: a light card on a light table, or a cluttered background touching its edges, defeats localisation, and the photo is then read as it came. Passports are not localised: frame the data page.
+- Localisation costs extra OCR passes when it finds a card but the reading fails there: up to about 1.8× the previous time on a health card, unchanged on a straight, well-read card.
 - The bundled INSEE registry covers the current edition: a merged municipality referenced by an old NIR may not resolve.
 - By default, tesseract.js and zxing-wasm fetch their assets (WASM, language models) from a public CDN on first use. User data never leaves the browser, but for an air-gapped or strictly self-hosted deployment, serve those assets yourself via the `ocr.langPath`/`ocr.workerPath`/`ocr.corePath` and `datamatrix.wasmBaseUrl` options.
 
@@ -261,7 +276,7 @@ Two firm rules:
 
 ## Roadmap
 
-- [ ] **Document localisation and rectification**: detect the card's quadrilateral in the photo, correct perspective, normalise to ID-1. Lifts the framing constraint described in the limitations above.
+- [x] **Document localisation and rectification** (0.5.0): ID-1 cards. Measured on MIDV-500 with `playground/evaluation.html`; below 90 % correct localisation, the next step is OpenCV.js loaded on demand through the `localiser` option, never bundled by default. Passports remain to be covered.
 - [ ] **Fraud detection**: spot a replayed document (screen photo, photocopy, capture), an altered one, or an inconsistent one — starting with clues verifiable without any registry (MRZ ↔ visual zone consistency, checksums, impossible dates).
 - [ ] Cryptographic verification of the 2D-DOC signature (ECDSA, ANTS certificates — [official specifications](https://ants.gouv.fr/nos-missions/les-solutions-numeriques/2d-doc))
 - [ ] NFC chip reading (port of [cnie-python-tools](https://github.com/hufon/cnie-python-tools), WebNFC)
