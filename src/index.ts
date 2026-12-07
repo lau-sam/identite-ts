@@ -7,6 +7,9 @@ export { creerOcrEngine } from './engines/ocr';
 export type { CodeBarre, DatamatrixEngine, ModeOcr, OcrEngine } from './engines/types';
 export type { ExtractionResult, ExtractOptions, RawExtraction, TypeDocument } from './extract';
 export { detecterMrz, detecterNir, extractDocument } from './extract';
+export type { Point, Quadrilatere } from './image/geometrie';
+export { homographie, RAPPORT_ID1, redresser, tourner180 } from './image/geometrie';
+export { localiserDocument } from './image/localiser';
 export type { ImageDataLike, ImageInput, OptionsSauvola } from './image/preprocess';
 export {
   binariser,

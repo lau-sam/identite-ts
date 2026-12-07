@@ -52,6 +52,16 @@ describe('homographie', () => {
     ];
     expect(() => homographie(aligne, RECT)).toThrow('Quadrilatère dégénéré');
   });
+
+  it('jette aussi quand ce sont les coins d’arrivée qui sont alignés', () => {
+    const aligne: Quadrilatere = [
+      { x: 0, y: 0 },
+      { x: 10, y: 0 },
+      { x: 20, y: 0 },
+      { x: 0, y: 10 },
+    ];
+    expect(() => homographie(RECT, aligne)).toThrow('Quadrilatère dégénéré');
+  });
 });
 
 describe('redresser', () => {

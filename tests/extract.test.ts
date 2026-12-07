@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { ExtractOptions } from '../src/extract';
 import { detecterMrz, extractDocument } from '../src/extract';
+import type { Quadrilatere } from '../src/image/geometrie';
 import { parseMrz } from '../src/parsers/mrz';
+import { carteSynthetique, projeterCarte } from './image/synthese';
 
 const IMAGE_FACTICE = { width: 1, height: 1, data: new Uint8ClampedArray(4) } as ImageData;
 
@@ -463,5 +465,258 @@ describe('detecterMrz — jamais de lecture fautive certifiée', () => {
     if (mrz.identite.nom?.valeur !== 'LOISEAU') {
       expect(mrz.checksums.composite).toBe(false);
     }
+  });
+});
+
+describe('extractDocument avec localisation', () => {
+  // Image d'origine en dégradé horizontal, sombre à gauche : une copie redressée garde
+  // le sombre à gauche, sa version retournée le met à droite — Otsu compris.
+  const LARGEUR = 200;
+  const HAUTEUR = 150;
+  const origine = (() => {
+    const data = new Uint8ClampedArray(LARGEUR * HAUTEUR * 4);
+    for (let y = 0; y < HAUTEUR; y++) {
+      for (let x = 0; x < LARGEUR; x++) {
+        const v = Math.round(20 + (x / LARGEUR) * 215);
+        data.set([v, v, v, 255], (y * LARGEUR + x) * 4);
+      }
+    }
+    return { width: LARGEUR, height: HAUTEUR, data } as ImageData;
+  })();
+  const COINS: Quadrilatere = [
+    { x: 20, y: 15 },
+    { x: 180, y: 15 },
+    { x: 180, y: 115 },
+    { x: 20, y: 115 },
+  ];
+
+  type Genre = 'redressee' | 'retournee' | 'origine';
+  const genre = (image: ImageData): Genre =>
+    image.width !== 1600 ? 'origine' : (image.data[0] as number) < 128 ? 'redressee' : 'retournee';
+
+  function options(o: {
+    mrz?: Partial<Record<Genre, string>>;
+    texte?: { redressee?: string; origine?: string };
+    codes?: Partial<Record<Genre, string[]>>;
+    traces: string[];
+    localiser?: ExtractOptions['localiser'];
+    image?: ImageData;
+  }): ExtractOptions {
+    // `localiser: undefined` explicite = le défaut de la bibliothèque ; absent = COINS fixes.
+    const localiser = 'localiser' in o ? o.localiser : () => COINS;
+    return {
+      preparer: async () => o.image ?? origine,
+      ...(localiser === undefined ? {} : { localiser }),
+      engines: {
+        datamatrix: {
+          async decoder(image) {
+            const g = genre(image);
+            o.traces.push(`dm:${g}`);
+            return (o.codes?.[g] ?? []).map((texte) => ({ format: 'DataMatrix', texte }));
+          },
+        },
+        ocr: {
+          async reconnaitre(image, mode) {
+            if (mode === 'mrz') {
+              const g = genre(image);
+              o.traces.push(`mrz:${g}`);
+              return o.mrz?.[g] ?? '';
+            }
+            const g = image.width === 1600 ? 'redressee' : 'origine';
+            o.traces.push(`texte:${g}`);
+            return o.texte?.[g] ?? '';
+          },
+          async liberer() {},
+        },
+      },
+    };
+  }
+
+  const mrz = (lignes: string[]) => lignes.join('\n');
+  // Deux lectures fautives de même score (2 contrôles justes sur 4) : chacune casse un
+  // chiffre de contrôle et le composite.
+  const TD3_NUMERO_FAUX = [TD3[0] as string, (TD3[1] as string).replace(/^(.{9})6/, '$17')];
+  const TD3_NAISSANCE_FAUSSE = [TD3[0] as string, (TD3[1] as string).replace(/^(.{19})2/, '$13')];
+
+  it('lit la redressée en premier, une seule passe MRZ, et s’arrête si elle est valide', async () => {
+    const traces: string[] = [];
+    const r = await extractDocument(origine, options({ mrz: { redressee: mrz(TD3) }, traces }));
+    expect(r.source).toBe('mrz');
+    expect(r.confidence).toBe(0.95);
+    expect(traces.filter((t) => t.startsWith('mrz'))).toEqual(['mrz:redressee']);
+    expect(r.raw.redressee).toBe(true);
+    expect(r.raw.coins).toEqual(COINS);
+  });
+
+  it('essaie la redressée retournée avant l’origine, puis les trois passes de l’origine', async () => {
+    const traces: string[] = [];
+    await extractDocument(origine, options({ traces }));
+    expect(traces.filter((t) => t.startsWith('mrz'))).toEqual([
+      'mrz:redressee',
+      'mrz:retournee',
+      'mrz:origine',
+      'mrz:origine',
+      'mrz:origine',
+    ]);
+  });
+
+  it('retient une lecture valide de la redressée retournée', async () => {
+    const traces: string[] = [];
+    const r = await extractDocument(origine, options({ mrz: { retournee: mrz(TD3) }, traces }));
+    expect(r.confidence).toBe(0.95);
+    expect(r.raw.redressee).toBe(true);
+    expect(traces.filter((t) => t.startsWith('mrz'))).toEqual(['mrz:redressee', 'mrz:retournee']);
+  });
+
+  it('à score égal, garde la lecture de l’origine', async () => {
+    const traces: string[] = [];
+    const r = await extractDocument(
+      origine,
+      options({
+        mrz: { redressee: mrz(TD3_NUMERO_FAUX), origine: mrz(TD3_NAISSANCE_FAUSSE) },
+        traces,
+      }),
+    );
+    expect(r.raw.lignesMrz).toEqual(TD3_NAISSANCE_FAUSSE);
+    expect(r.raw.redressee).toBe(false);
+  });
+
+  it('une lecture redressée strictement meilleure l’emporte sur l’origine', async () => {
+    const traces: string[] = [];
+    // Redressée : 2 contrôles justes sur 4. Origine : 1 sur 4 (numéro, naissance et
+    // composite faux — avec un 3 au lieu du 4, le composite retomberait juste par hasard).
+    const deuxFaux = [TD3[0] as string, (TD3_NUMERO_FAUX[1] as string).replace(/^(.{19})2/, '$14')];
+    const r = await extractDocument(
+      origine,
+      options({ mrz: { redressee: mrz(TD3_NUMERO_FAUX), origine: mrz(deuxFaux) }, traces }),
+    );
+    expect(r.raw.lignesMrz).toEqual(TD3_NUMERO_FAUX);
+    expect(r.raw.redressee).toBe(true);
+  });
+
+  it('NIR à clé fausse sur la redressée : continue jusqu’à une clé juste sur l’origine', async () => {
+    const traces: string[] = [];
+    const r = await extractDocument(
+      origine,
+      options({
+        texte: { redressee: '1 69 05 75 056 157 12', origine: '2 69 05 75 056 157 12' },
+        traces,
+      }),
+    );
+    expect(r.document).toBe('carte-vitale');
+    expect(r.data?.sexe?.valeur).toBe('F');
+    expect(r.confidence).toBe(0.85);
+    expect(r.raw.redressee).toBe(false);
+  });
+
+  it('NIR à clé juste sur la redressée : retenu sans lire l’origine', async () => {
+    const traces: string[] = [];
+    const r = await extractDocument(
+      origine,
+      options({ texte: { redressee: '2 69 05 75 056 157 12' }, traces }),
+    );
+    expect(r.confidence).toBe(0.85);
+    expect(r.raw.redressee).toBe(true);
+    expect(traces).not.toContain('texte:origine');
+  });
+
+  it('aucune clé juste : rend le NIR de l’origine, confiance 0,5', async () => {
+    const traces: string[] = [];
+    const r = await extractDocument(
+      origine,
+      options({
+        texte: { redressee: '2 69 05 75 056 157 13', origine: '1 69 05 75 056 157 12' },
+        traces,
+      }),
+    );
+    expect(r.data?.sexe?.valeur).toBe('M');
+    expect(r.confidence).toBe(0.5);
+  });
+
+  it('sans quadrilatère : comportement actuel, aucune trace de redressée', async () => {
+    const traces: string[] = [];
+    const r = await extractDocument(origine, options({ localiser: () => undefined, traces }));
+    expect(traces.every((t) => t.endsWith('origine'))).toBe(true);
+    expect(r.raw.coins).toBeUndefined();
+    expect(r.raw.redressee).toBeUndefined();
+  });
+
+  it('par défaut, localise avec localiserDocument', async () => {
+    const vrai = projeterCarte({
+      largeurImage: 640,
+      hauteurImage: 480,
+      cx: 320,
+      cy: 240,
+      largeurCarte: 360,
+    });
+    const image = carteSynthetique({ largeur: 640, hauteur: 480, coins: vrai }) as ImageData;
+    const traces: string[] = [];
+    const r = await extractDocument(image, options({ localiser: undefined, image, traces }));
+    expect(r.raw.coins).toBeDefined();
+    // Le sens se lit sur le dégradé, pas sur cette carte : seule compte la largeur redressée.
+    expect(traces[0]).not.toBe('dm:origine');
+  });
+
+  it('localiser: false : la localisation n’est jamais tentée', async () => {
+    const vrai = projeterCarte({
+      largeurImage: 640,
+      hauteurImage: 480,
+      cx: 320,
+      cy: 240,
+      largeurCarte: 360,
+    });
+    const image = carteSynthetique({ largeur: 640, hauteur: 480, coins: vrai }) as ImageData;
+    const traces: string[] = [];
+    const r = await extractDocument(image, options({ localiser: false, image, traces }));
+    expect(r.raw.coins).toBeUndefined();
+    expect(traces.every((t) => t.endsWith('origine'))).toBe(true);
+  });
+
+  it('coins dégénérés : repli sur l’origine, sans jeter', async () => {
+    const traces: string[] = [];
+    const alignes: Quadrilatere = [
+      { x: 0, y: 0 },
+      { x: 10, y: 0 },
+      { x: 20, y: 0 },
+      { x: 0, y: 10 },
+    ];
+    const r = await extractDocument(origine, options({ localiser: () => alignes, traces }));
+    expect(r.document).toBe('inconnu');
+    expect(r.raw.coins).toBeUndefined();
+    expect(traces.every((t) => t.endsWith('origine'))).toBe(true);
+  });
+
+  it('localiser qui jette : repli sur l’origine, sans jeter', async () => {
+    const traces: string[] = [];
+    const r = await extractDocument(
+      origine,
+      options({
+        localiser: () => {
+          throw new Error('panne');
+        },
+        traces,
+      }),
+    );
+    expect(r.document).toBe('inconnu');
+    expect(traces.every((t) => t.endsWith('origine'))).toBe(true);
+  });
+
+  it('Datamatrix tenté sur la redressée, puis sur l’origine s’il n’y trouve rien', async () => {
+    const traces: string[] = [];
+    const r = await extractDocument(origine, options({ codes: { origine: [CODE_2DDOC] }, traces }));
+    expect(r.source).toBe('2ddoc');
+    expect(traces.filter((t) => t.startsWith('dm'))).toEqual(['dm:redressee', 'dm:origine']);
+    expect(r.raw.redressee).toBe(false);
+  });
+
+  it('Datamatrix trouvé sur la redressée : l’origine n’est pas relue', async () => {
+    const traces: string[] = [];
+    const r = await extractDocument(
+      origine,
+      options({ codes: { redressee: [CODE_2DDOC] }, traces }),
+    );
+    expect(r.source).toBe('2ddoc');
+    expect(traces).toEqual(['dm:redressee']);
+    expect(r.raw.redressee).toBe(true);
   });
 });

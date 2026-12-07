@@ -20,6 +20,9 @@ export const RAPPORT_ID1 = 85.6 / 53.98;
  * points alignés rendent le système singulier : aucune perspective ne les sépare.
  */
 export function homographie(de: Quadrilatere, vers: Quadrilatere): number[] {
+  // Le système n'est singulier que si `de` l'est : des points d'arrivée alignés donnent
+  // une transformation qui écrase l'image sur une droite, sans erreur. On les refuse ici.
+  if (degenere(vers)) throw new Error('Quadrilatère dégénéré');
   const a: number[][] = [];
   for (let i = 0; i < 4; i++) {
     const { x, y } = de[i] as Point;
@@ -52,6 +55,19 @@ export function homographie(de: Quadrilatere, vers: Quadrilatere): number[] {
   const h = a.map((ligne, i) => (ligne[8] as number) / (ligne[i] as number));
   h.push(1);
   return h;
+}
+
+/** Vrai si trois des quatre points sont alignés, à l'échelle du quadrilatère près. */
+function degenere(q: Quadrilatere): boolean {
+  const echelle = Math.max(...q.flatMap((p) => [Math.abs(p.x), Math.abs(p.y)]), 1) ** 2;
+  for (let i = 0; i < 4; i++) {
+    const a = q[i] as Point;
+    const b = q[(i + 1) % 4] as Point;
+    const c = q[(i + 2) % 4] as Point;
+    const aire = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
+    if (Math.abs(aire) <= 1e-9 * echelle) return true;
+  }
+  return false;
 }
 
 /** Applique une homographie à un point. */
