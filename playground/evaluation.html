@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>identite-ts — banc de localisation</title>
+    <style>
+      body { font-family: system-ui, sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; }
+      table { border-collapse: collapse; margin-top: 1rem; }
+      td, th { border: 1px solid #ccc; padding: 0.3rem 0.6rem; text-align: right; }
+      th:first-child, td:first-child { text-align: left; }
+      .note { color: #555; font-size: 0.9rem; }
+    </style>
+  </head>
+  <body>
+    <h1>Banc de localisation</h1>
+    <p>
+      Choisir le dossier d'un jeu <strong>MIDV-500</strong> téléchargé localement. Chaque image
+      dont un JSON de même nom porte un champ <code>quad</code> (vérité terrain) est préparée,
+      localisée, puis comparée : une localisation est réussie si l'IoU dépasse 0,9.
+    </p>
+    <p class="note">
+      Rien ne quitte le navigateur, rien n'entre dans le dépôt (MIDV-500 est sous CC BY-SA 2.5).
+      Chrome et Firefox ne décodent pas le TIFF : convertir d'abord, par exemple
+      <code>find midv500 -name '*.tif' -exec sips -s format jpeg {} --out {}.jpg \;</code> sur macOS.
+      Critère de bascule vers OpenCV.js : moins de 90 % de réussite.
+    </p>
+    <input id="dossier" type="file" webkitdirectory multiple />
+    <p id="statut"></p>
+    <div id="resultats"></div>
+    <script type="module" src="/src/evaluation.ts"></script>
+  </body>
+</html>
