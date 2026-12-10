@@ -1,7 +1,8 @@
 import type { DatamatrixOptions } from './engines/datamatrix';
 import type { OcrOptions } from './engines/ocr';
 import type { CodeBarre, DatamatrixEngine, OcrEngine } from './engines/types';
-import type { ImageInput } from './image/preprocess';
+import type { Quadrilatere } from './image/geometrie';
+import type { ImageDataLike, ImageInput } from './image/preprocess';
 import type { Champ, Identite } from './models/index';
 import { type CategorieDocument, type MrzResult, parseMrz } from './parsers/mrz';
 import { parseNir } from './parsers/nir';
@@ -15,6 +16,10 @@ export interface RawExtraction {
   lignesMrz?: string[];
   texteOcr?: string;
   nir?: string;
+  /** Coins du document trouvés dans l'image préparée, quand elle a pu être redressée. */
+  coins?: Quadrilatere;
+  /** Vrai si la lecture retenue vient de l'image redressée (ou de son demi-tour). */
+  redressee?: boolean;
 }
 
 export interface ExtractionResult {
@@ -46,6 +51,19 @@ export interface ExtractOptions {
   resoudreCommune?: boolean;
   /** Remplace le prétraitement image par défaut (tests, pipeline custom). */
   preparer?: (input: ImageInput) => Promise<ImageData>;
+  /**
+   * Localisation du document dans la photo (défaut : `localiserDocument`). `false` la
+   * désactive ; une fonction la remplace — un détecteur plus lourd, chargé à la demande.
+   */
+  localiser?:
+    | false
+    | ((image: ImageData) => Quadrilatere | undefined | Promise<Quadrilatere | undefined>);
+}
+
+/** Image soumise aux moteurs, et si elle vient du redressement. */
+interface Candidate {
+  image: ImageData;
+  redressee: boolean;
 }
 
 /**
@@ -62,17 +80,18 @@ export async function extractDocument(
   const preparer = options.preparer ?? (await import('./image/preprocess')).preparerImage;
   const image = await preparer(input);
   const raw: RawExtraction = {};
+  const candidates = await candidatesDe(image, options, raw);
 
-  const parDatamatrix = await tenterDatamatrix(image, options, raw);
+  const parDatamatrix = await tenterDatamatrix(candidates, options, raw);
   if (parDatamatrix) return parDatamatrix;
 
   const ocrInjecte = options.engines?.ocr;
   const ocr = ocrInjecte ?? (await import('./engines/ocr')).creerOcrEngine(options.ocr);
   try {
-    const parMrz = await tenterMrz(image, ocr, raw);
+    const parMrz = await tenterMrz(candidates, ocr, raw);
     if (parMrz) return parMrz;
 
-    const parNir = await tenterNir(image, ocr, options, raw);
+    const parNir = await tenterNir(candidates, ocr, options, raw);
     if (parNir) return parNir;
   } finally {
     if (!ocrInjecte) await ocr.liberer();
@@ -81,21 +100,69 @@ export async function extractDocument(
   return { document: 'inconnu', data: null, confidence: 0, source: null, raw };
 }
 
-async function tenterDatamatrix(
+/**
+ * Images à lire, dans l'ordre : le document redressé, son demi-tour (le sens reste
+ * ambigu après localisation), puis l'image d'origine, toujours en dernier — c'est ce
+ * qui garantit qu'une photo lisible aujourd'hui le reste. Sans document crédible, ou
+ * sur toute erreur de localisation, l'origine seule : le comportement d'avant.
+ */
+async function candidatesDe(
   image: ImageData,
+  options: ExtractOptions,
+  raw: RawExtraction,
+): Promise<Candidate[]> {
+  const origine: Candidate = { image, redressee: false };
+  if (options.localiser === false) return [origine];
+  try {
+    const localiser = options.localiser ?? (await import('./image/localiser')).localiserDocument;
+    const coins = await localiser(image);
+    if (!coins) return [origine];
+    const { redresser, tourner180 } = await import('./image/geometrie');
+    const redressee = redresser(image, coins);
+    raw.coins = coins;
+    return [
+      { image: enImageData(redressee), redressee: true },
+      { image: enImageData(tourner180(redressee)), redressee: true },
+      origine,
+    ];
+  } catch {
+    return [origine];
+  }
+}
+
+async function tenterDatamatrix(
+  candidates: Candidate[],
   options: ExtractOptions,
   raw: RawExtraction,
 ): Promise<ExtractionResult | undefined> {
   const engine =
     options.engines?.datamatrix ??
     (await import('./engines/datamatrix')).creerDatamatrixEngine(options.datamatrix);
-  let codes: CodeBarre[];
-  try {
-    codes = await engine.decoder(image);
-  } catch {
-    return undefined; // moteur indisponible : on continue avec l'OCR
+  // zxing lit dans tous les sens : une seule tentative sur l'image redressée, l'origine
+  // en rattrapage. Le demi-tour n'apporterait rien.
+  const essais = candidates.filter((c, i) => i === 0 || !c.redressee);
+  for (const candidate of essais) {
+    let codes: CodeBarre[];
+    try {
+      codes = await engine.decoder(candidate.image);
+    } catch {
+      return undefined; // moteur indisponible : on continue avec l'OCR
+    }
+    const resultat = lire2ddoc(codes, raw);
+    if (resultat) {
+      raw.redressee = candidate.redressee;
+      return resultat;
+    }
   }
-  if (codes.length) raw.codesBarres = codes;
+  return undefined;
+}
+
+/** Retient les codes lus, et le premier 2D-DOC exploitable comme résultat. */
+function lire2ddoc(codes: CodeBarre[], raw: RawExtraction): ExtractionResult | undefined {
+  if (codes.length) {
+    const connus = new Set(raw.codesBarres?.map((c) => c.texte));
+    raw.codesBarres = [...(raw.codesBarres ?? []), ...codes.filter((c) => !connus.has(c.texte))];
+  }
 
   for (const { texte } of codes) {
     if (!texte.startsWith('DC')) continue;
@@ -120,7 +187,7 @@ async function tenterDatamatrix(
 }
 
 async function tenterMrz(
-  image: ImageData,
+  candidates: Candidate[],
   ocr: OcrEngine,
   raw: RawExtraction,
 ): Promise<ExtractionResult | undefined> {
@@ -135,53 +202,74 @@ async function tenterMrz(
     { fraction: 0.45, methode: 'otsu' },
     { fraction: 0.45, methode: 'sauvola' },
   ];
+  // Sur un document redressé, la MRZ est là où le format la place : les trois passes ne
+  // compensent qu'un cadrage inconnu, une seule suffit.
+  const passeRedressee = [{ fraction: 0.45, methode: 'otsu' as const }];
 
   // Une passe peut rendre une MRZ qui se parse mais dont les checksums tombent faux :
   // l'OCR a confondu un caractère. S'arrêter là fige une lecture fautive — constaté sur
   // une CNI réelle, bloquée à 47 % de confiance avec nom et prénoms marqués suspects.
   // On retient donc la meilleure passe, sans dépenser les suivantes quand tout est déjà
   // valide : une lecture parfaite coûte toujours une seule passe.
-  let meilleur: { resultat: ExtractionResult; lignes: string[]; score: number } | undefined;
+  //
+  // Entre images, une lecture redressée doit être strictement meilleure que celle de
+  // l'origine : à égalité, le résultat est celui d'avant la localisation.
+  let meilleur:
+    | { resultat: ExtractionResult; lignes: string[]; score: number; redressee: boolean }
+    | undefined;
 
-  for (const { fraction, methode } of passes) {
-    const texte = await ocr.reconnaitre(await copieBinarisee(image, fraction, methode), 'mrz');
-    raw.texteOcr = [raw.texteOcr, texte].filter(Boolean).join('\n');
-    const lignes = detecterMrz(texte);
-    if (!lignes) continue;
-    raw.lignesMrz = lignes;
+  let valide = false;
+  let origineLue = false;
+  for (const { image, redressee } of candidates) {
+    for (const { fraction, methode } of redressee ? passeRedressee : passes) {
+      const texte = await ocr.reconnaitre(await copieBinarisee(image, fraction, methode), 'mrz');
+      raw.texteOcr = [raw.texteOcr, texte].filter(Boolean).join('\n');
+      const lignes = detecterMrz(texte);
+      if (!lignes) continue;
+      raw.lignesMrz = lignes;
 
-    try {
-      const mrz = parseMrz(lignes);
-      const controles = Object.values(mrz.checksums);
-      const score =
-        controles.length === 0 ? 0 : controles.filter(Boolean).length / controles.length;
-      if (!meilleur || score > meilleur.score) {
-        meilleur = {
-          resultat: {
-            document: mrz.categorie,
-            paysEmetteur: mrz.paysEmetteur,
-            data: mrz.identite,
-            confidence: mrz.valide ? 0.95 : 0.7 * score,
-            source: 'mrz',
-            raw,
-          },
-          lignes,
-          score,
-        };
+      try {
+        const mrz = parseMrz(lignes);
+        const controles = Object.values(mrz.checksums);
+        const score =
+          controles.length === 0 ? 0 : controles.filter(Boolean).length / controles.length;
+        if (!redressee) origineLue = true;
+        const departage = score === meilleur?.score && meilleur.redressee && !redressee;
+        if (!meilleur || score > meilleur.score || departage) {
+          meilleur = {
+            resultat: {
+              document: mrz.categorie,
+              paysEmetteur: mrz.paysEmetteur,
+              data: mrz.identite,
+              confidence: mrz.valide ? 0.95 : 0.7 * score,
+              source: 'mrz',
+              raw,
+            },
+            lignes,
+            score,
+            redressee,
+          };
+        }
+        valide = mrz.valide;
+        if (valide) break;
+      } catch {
+        // forme finalement invalide : passe suivante
       }
-      if (mrz.valide) break;
-    } catch {
-      // forme finalement invalide : passe suivante
     }
+    if (valide) break;
   }
 
-  if (!meilleur) return undefined;
+  // Une lecture redressée non valide ne décide pas seule : sans lecture de l'origine à
+  // battre, on rend la main comme avant la localisation (le NIR d'une carte Vitale, par
+  // exemple, dont la redressée aurait fait sortir une ligne à chevrons de hasard).
+  if (!meilleur || (meilleur.redressee && !valide && !origineLue)) return undefined;
   raw.lignesMrz = meilleur.lignes;
+  raw.redressee = meilleur.redressee;
   return meilleur.resultat;
 }
 
 async function tenterNir(
-  image: ImageData,
+  candidates: Candidate[],
   ocr: OcrEngine,
   options: ExtractOptions,
   raw: RawExtraction,
@@ -194,17 +282,25 @@ async function tenterNir(
   // côté, et le numéro disparaît — constaté sur une carte réelle. L'ordre n'est pas
   // indifférent non plus : l'image brute passe d'abord, car tout seuillage peut à
   // l'inverse effacer un texte fin — c'est un rattrapage, pas un remplacement.
-  const variantes: Array<() => Promise<ImageData>> = [
-    async () => image,
-    () => copieBinarisee(image, 1, 'sauvola'),
-  ];
-  for (const variante of variantes) {
-    const texte = await ocr.reconnaitre(await variante(), 'texte');
-    raw.texteOcr = [raw.texteOcr, texte].filter(Boolean).join('\n');
-    const candidat = detecterNir(texte);
-    if (!candidat) continue;
-    const resultat = await construireVitale(candidat, texte, options, raw);
-    if (resultat) return resultat;
+  //
+  // Une image redressée n'est retenue que si la clé du NIR est juste ; sinon on passe à
+  // la suivante, et l'origine décide comme avant la localisation.
+  for (const { image, redressee } of candidates) {
+    const variantes: Array<() => Promise<ImageData>> = [
+      async () => image,
+      () => copieBinarisee(image, 1, 'sauvola'),
+    ];
+    for (const variante of variantes) {
+      const texte = await ocr.reconnaitre(await variante(), 'texte');
+      raw.texteOcr = [raw.texteOcr, texte].filter(Boolean).join('\n');
+      const candidat = detecterNir(texte);
+      if (!candidat) continue;
+      const resultat = await construireVitale(candidat, texte, options, raw);
+      if (!resultat) continue;
+      if (redressee && resultat.data?.sexe?.checksumValide !== true) continue;
+      raw.redressee = redressee;
+      return resultat;
+    }
   }
   return undefined;
 }
@@ -275,15 +371,18 @@ async function copieBinarisee(
     './image/preprocess'
   );
   const zone = fraction < 1 ? rognerBas(image, fraction) : image;
-  const data = new Uint8ClampedArray(zone.data);
-  const copie =
-    typeof ImageData !== 'undefined'
-      ? new ImageData(data, zone.width, zone.height)
-      : ({ width: zone.width, height: zone.height, data } as ImageData);
+  const copie = enImageData({ ...zone, data: new Uint8ClampedArray(zone.data) });
   niveauxDeGris(copie); // l'image préparée reste en couleur
   if (methode === 'sauvola') binariserAdaptatif(copie);
   else binariser(copie);
   return copie;
+}
+
+/** ImageData réelle dans un navigateur, simple objet de même forme ailleurs (tests, Node). */
+function enImageData(image: ImageDataLike): ImageData {
+  return typeof ImageData !== 'undefined'
+    ? new ImageData(image.data as Uint8ClampedArray<ArrayBuffer>, image.width, image.height)
+    : (image as ImageData);
 }
 
 /**

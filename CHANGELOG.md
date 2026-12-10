@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.5.0 — non publiée
+
+Localisation et rectification du document : la photo n'a plus besoin d'être cadrée serré.
+
+### Nouveautés
+
+- **`extractDocument` cherche la carte dans la photo** avant de la lire. Une carte au format
+  ID-1 (CNI, titre de séjour, carte Vitale) est détourée, sa perspective et sa rotation
+  corrigées, puis lue — d'abord redressée, puis retournée d'un demi-tour, enfin la photo
+  telle quelle. L'image d'origine passe toujours en dernier, et une lecture redressée ne
+  l'emporte que si elle est strictement meilleure : une photo lisible jusqu'ici le reste,
+  avec le même résultat.
+- **`raw.coins`** et **`raw.redressee`** disent où la carte a été trouvée et d'où vient la
+  lecture retenue.
+- **Option `localiser`** : `false` désactive la localisation, une fonction la remplace.
+- **Exports** : `localiserDocument`, `redresser`, `tourner180`, `homographie`, `RAPPORT_ID1`,
+  types `Point` et `Quadrilatere`.
+- Banc d'évaluation sur MIDV-500 dans le playground (`evaluation.html`), hors dépôt et hors CI.
+
+### À savoir
+
+- Le rapport réel des côtés se déduit de la perspective (Zhang et He, 2007) : une carte
+  inclinée de 30° paraît à 1,37, plus carrée qu'un livret de passeport vu de face (1,41).
+  Quand un seul point de fuite est mesurable, la focale d'un téléphone courant est
+  supposée.
+- **Passeports non couverts** : un livret ouvert a presque les proportions de sa page de
+  données ; il se lit comme avant.
+- **Coût** : sur une carte redressée, une seule passe OCR cherche la MRZ. Quand la lecture
+  échoue sur la carte trouvée, les images suivantes s'ajoutent : jusqu'à environ 1,8 fois
+  le temps d'avant sur une carte Vitale.
+
 ## 0.4.2 — 2026-11-30
 
 ### Corrections

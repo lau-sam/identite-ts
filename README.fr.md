@@ -70,6 +70,20 @@ Pipeline de détection : **2D-DOC** (Datamatrix signé de la CNI 2021) → **MRZ
 
 La forme 2×36 est ambiguë : elle est partagée par le TD2 de l'ICAO et par l'ancienne CNI française, dont les dispositions sont incompatibles. Les deux lectures sont tentées et celle dont les checksums tombent juste l'emporte.
 
+### Photos mal cadrées
+
+Avant de lire, `extractDocument` cherche une carte ID-1 (carte d'identité, titre de séjour, carte Vitale) dans la photo, corrige la perspective et la rotation, et lit d'abord la carte redressée — puis son demi-tour, puis la photo telle quelle. La photo d'origine est toujours la dernière tentative : une photo bien cadrée qui se lisait se lit toujours de la même façon.
+
+```ts
+result.raw.coins;     // les quatre coins de la carte dans l'image préparée, quand elle a été trouvée
+result.raw.redressee; // vrai si la lecture retenue vient de la carte redressée
+
+await extractDocument(photo, { localiser: false });         // sans localisation
+await extractDocument(photo, { localiser: monDetecteur });   // votre détecteur (OpenCV.js…)
+```
+
+`localiserDocument(imageData)` et `redresser(imageData, coins)` sont exportées seules. La localisation est en TypeScript pur, sans dépendance. Les passeports ne sont pas localisés : un livret ouvert a presque les proportions de sa page de données, cadrez donc la page de données.
+
 ### Parseurs purs (sans OCR, quelques Ko)
 
 Utilisables aussi côté serveur (Node ≥ 20) :
@@ -209,7 +223,8 @@ Parce que lire un document d'identité est un problème **normalisé**, pas un p
 
 - **L'adresse n'existe dans aucun code optique.** Elle n'est présente que dans la puce NFC (hors périmètre) ou imprimée au dos de l'ancienne CNI (souvent périmée).
 - Le NIR ne donne que l'année et le mois de naissance, jamais le jour ; le siècle est déduit (`anneeProbable`).
-- La qualité de l'OCR dépend de la photo : privilégiez un cadrage net de la zone MRZ.
+- La qualité de l'OCR dépend de la photo. La carte n'a plus besoin de remplir le cadre, mais elle doit être entière et se détacher de son fond : une carte claire sur une table claire, ou un fond encombré qui touche ses bords, met la localisation en échec, et la photo est alors lue telle quelle. Les passeports ne sont pas localisés : cadrez la page de données.
+- La localisation coûte des passes OCR en plus quand elle trouve une carte mais que la lecture y échoue : jusqu'à environ 1,8 fois le temps d'avant sur une carte Vitale, inchangé sur une carte droite et bien lue.
 - Le référentiel INSEE embarqué couvre le millésime courant : une commune fusionnée référencée par un vieux NIR peut ne pas être résolue.
 - Par défaut, tesseract.js et zxing-wasm téléchargent leurs assets (WASM, modèles de langue) depuis un CDN public au premier usage. Les données de l'utilisateur ne quittent jamais le navigateur, mais pour un déploiement air-gapped ou strictement auto-hébergé, servez ces assets vous-même via les options `ocr.langPath`/`ocr.workerPath`/`ocr.corePath` et `datamatrix.wasmBaseUrl`.
 
@@ -242,7 +257,7 @@ Deux règles fermes :
 
 ## Feuille de route
 
-- [ ] **Localisation et rectification du document** : détecter le quadrilatère de la carte dans la photo, corriger la perspective, normaliser au format ID-1. Lève la contrainte de cadrage décrite dans les limites ci-dessus.
+- [x] **Localisation et rectification du document** (0.5.0) : cartes ID-1. À mesurer sur MIDV-500 avec `playground/evaluation.html` ; sous 90 % de localisations justes, l'étape suivante est OpenCV.js chargé à la demande par l'option `localiser`, jamais embarqué par défaut. Restent les passeports.
 - [ ] **Détection de fraude** : repérer un document rejoué (photo d'écran, photocopie, capture), altéré ou incohérent — à commencer par les indices vérifiables sans référentiel (cohérence MRZ ↔ zone visuelle, checksums, dates impossibles).
 - [ ] Vérification cryptographique de la signature 2D-DOC (ECDSA, certificats ANTS — [spécifications officielles](https://ants.gouv.fr/nos-missions/les-solutions-numeriques/2d-doc))
 - [ ] Lecture de la puce NFC (port de [cnie-python-tools](https://github.com/hufon/cnie-python-tools), WebNFC)
