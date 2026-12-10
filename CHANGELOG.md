@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0 — non publiée
+## 0.5.0 — 2026-12-10
 
 Localisation et rectification du document : la photo n'a plus besoin d'être cadrée serré.
 
